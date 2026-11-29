@@ -1,0 +1,54 @@
+name: Release
+
+# Push a version tag (e.g. `git tag 1.1 && git push origin 1.1`) to build the
+# macOS app and publish it as a GitHub release. The tag sets the app version,
+# so the version in the Xcode project doesn't need to be bumped by hand.
+on:
+  push:
+    tags:
+      - "[0-9]+.[0-9]+*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-15
+    env:
+      VERSION: ${{ github.ref_name }}
+      BUILD_NUMBER: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build macOS app
+        run: |
+          xcodebuild \
+            -project rrradio.xcodeproj \
+            -target rrradio \
+            -configuration Release \
+            SYMROOT="$PWD/build" \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CONFIGURATION_BUILD_DIR="$PWD/build/Release" \
+            MARKETING_VERSION="$VERSION" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER"
+          test -d build/Release/rrradio.app
+
+      - name: Package
+        run: |
+          ditto -c -k --keepParent build/Release/rrradio.app "rrradio-$VERSION.zip"
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<'NOTES'
+          _⚠️ First launch: macOS may block the app because it's not notarized. Right-click rrradio.app → Open → Open to bypass this. Or go to System Settings → Privacy & Security → Open Anyway._
+
+          **Requirements:** macOS 13 Ventura or later
+          NOTES
+          gh release create "$VERSION" "rrradio-$VERSION.zip" \
+            --title "$VERSION" \
+            --notes-file notes.md \
+            --generate-notes
