@@ -3,6 +3,8 @@ name: Release
 # Push a version tag (e.g. `git tag 1.1 && git push origin 1.1`) to build the
 # macOS app and publish it as a GitHub release. The tag sets the app version,
 # so the version in the Xcode project doesn't need to be bumped by hand.
+# Creating the release on GitHub first also works: the build is then attached
+# to that existing release.
 on:
   push:
     tags:
@@ -52,7 +54,13 @@ jobs:
 
           **Requirements:** macOS 13 Ventura or later
           NOTES
-          gh release create "$VERSION" "rrradio-$VERSION.zip" \
-            --title "$VERSION" \
-            --notes-file notes.md \
-            --generate-notes
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            # Release already created by hand (e.g. "Draft a new release" on
+            # GitHub, which also pushes the tag): attach the build, keep its notes.
+            gh release upload "$VERSION" "rrradio-$VERSION.zip" --clobber
+          else
+            gh release create "$VERSION" "rrradio-$VERSION.zip" \
+              --title "$VERSION" \
+              --notes-file notes.md \
+              --generate-notes
+          fi
