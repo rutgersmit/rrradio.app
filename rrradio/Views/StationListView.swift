@@ -12,6 +12,11 @@ struct StationListView: View {
     @State private var deletingStation: RadioStation?
     @State private var showDeleteConfirm = false
 
+    @State private var showFileImporter = false
+    @State private var showFileExporter = false
+    @State private var exportDocument: StationBackupDocument?
+    @State private var alertMessage: String?
+
     @State private var draggingID: UUID? = nil
     @State private var targetID: UUID? = nil
 
@@ -74,6 +79,50 @@ struct StationListView: View {
                     Label("Add Station", systemImage: "plus")
                 }
             }
+            ToolbarItem(placement: .automatic) {
+                Menu {
+                    Button(action: { store.showPresetImport = true }) {
+                        Label("Import Presets…", systemImage: "globe")
+                    }
+                    Divider()
+                    Button(action: { showFileImporter = true }) {
+                        Label("Import from File…", systemImage: "square.and.arrow.down")
+                    }
+                    Button(action: startExport) {
+                        Label("Export Stations…", systemImage: "square.and.arrow.up")
+                    }
+                    .disabled(store.stations.isEmpty)
+                } label: {
+                    Label("Import & Export", systemImage: "ellipsis.circle")
+                }
+            }
+        }
+        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.json]) { result in
+            handleImport(result)
+        }
+        // Separate view: importer and exporter on one view can conflict.
+        .background {
+            Color.clear
+                .fileExporter(
+                    isPresented: $showFileExporter,
+                    document: exportDocument,
+                    contentType: .json,
+                    defaultFilename: "rrradio-stations"
+                ) { result in
+                    if case .failure(let error) = result {
+                        alertMessage = "Export failed: \(error.localizedDescription)"
+                    }
+                    exportDocument = nil
+                }
+        }
+        .alert(
+            alertMessage ?? "",
+            isPresented: Binding(
+                get: { alertMessage != nil },
+                set: { if !$0 { alertMessage = nil } }
+            )
+        ) {
+            Button("OK", role: .cancel) {}
         }
         .sheet(isPresented: $showAddSheet) {
             AddEditStationView(onSave: { store.add($0) })
@@ -109,6 +158,35 @@ struct StationListView: View {
             .frame(width: 0, height: 0)
         }
         #endif
+    }
+
+    // MARK: - Import / export
+
+    private func startExport() {
+        do {
+            exportDocument = StationBackupDocument(data: try store.exportBackup())
+            showFileExporter = true
+        } catch {
+            alertMessage = "Export failed: \(error.localizedDescription)"
+        }
+    }
+
+    private func handleImport(_ result: Result<URL, Error>) {
+        do {
+            let url = try result.get()
+            let accessing = url.startAccessingSecurityScopedResource()
+            defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+
+            if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+               size > StationStore.maxBackupBytes {
+                throw StationBackupError.tooLarge
+            }
+            let data = try Data(contentsOf: url)
+            let imported = try store.importBackup(data)
+            alertMessage = DefaultImportView.summary(of: imported)
+        } catch {
+            alertMessage = "Import failed: \(error.localizedDescription)"
+        }
     }
 
     private func handleTap(_ station: RadioStation) {
