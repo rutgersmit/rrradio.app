@@ -74,6 +74,18 @@ xcodebuild \
 
 No signing required for local builds.
 
+### Releasing
+
+Push a version tag to `main` and GitHub Actions builds the macOS app and publishes it as a release (see `.github/workflows/release.yml`):
+
+```bash
+git checkout main && git pull
+git tag 1.1
+git push origin 1.1
+```
+
+The tag becomes the app version (`MARKETING_VERSION`); the build number is the workflow run number. The app is unsigned and not notarized.
+
 ### Project Structure
 
 ```text
