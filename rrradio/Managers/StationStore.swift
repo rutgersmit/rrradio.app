@@ -1,10 +1,33 @@
 import Foundation
 import SwiftUI
+import UniformTypeIdentifiers
+
+/// Outcome of adding stations from presets or a backup file.
+struct StationImportResult {
+    let added: Int
+    /// Stations skipped because they were already in the list (same stream URL)
+    /// or invalid.
+    let skipped: Int
+}
+
+enum StationBackupError: LocalizedError {
+    case unreadable, tooLarge
+
+    var errorDescription: String? {
+        switch self {
+        case .unreadable: return "This file isn't an rrradio station backup."
+        case .tooLarge: return "This file is too large to be an rrradio station backup."
+        }
+    }
+}
 
 @MainActor
 class StationStore: ObservableObject {
     @Published var stations: [RadioStation] = []
-    @Published var needsDefaultsPrompt = false
+    /// Shows the "Import presets" sheet.
+    @Published var showPresetImport = false
+
+    static let maxBackupBytes = 100_000_000
 
     private let saveKey = "savedStations"
     /// Copy of saved data that could not be decoded, kept so a later save
@@ -16,7 +39,9 @@ class StationStore: ObservableObject {
         load()
     }
 
-    func importFromCatalog(_ countries: [CountryEntry]) async {
+    /// Adds the stations of the given preset countries to the list, skipping
+    /// stations that are already there. Never removes existing stations.
+    func importFromCatalog(_ countries: [CountryEntry]) async -> StationImportResult {
         let items: [(index: Int, directory: String, entry: StationEntry)] = countries.enumerated().flatMap { (ci, country) in
             country.stations.enumerated().map { (si, entry) in
                 (index: ci * 10000 + si, directory: country.directory, entry: entry)
@@ -49,9 +74,61 @@ class StationStore: ObservableObject {
             }
         }
 
-        stations = indexed.sorted { $0.0 < $1.0 }.map { $0.1 }
-        needsDefaultsPrompt = false
-        save()
+        return merge(indexed.sorted { $0.0 < $1.0 }.map { $0.1 })
+    }
+
+    // MARK: - Backup file
+
+    /// All stations (including custom images) as a JSON backup file.
+    func exportBackup() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return try encoder.encode(StationBackup(stations: stations.compactMap(normalized(station:))))
+    }
+
+    /// Adds the stations from a backup file, skipping ones already in the list.
+    func importBackup(_ data: Data) throws -> StationImportResult {
+        guard data.count <= Self.maxBackupBytes else { throw StationBackupError.tooLarge }
+        let decoder = JSONDecoder()
+        if let backup = try? decoder.decode(StationBackup.self, from: data) {
+            return merge(backup.stations)
+        }
+        // Also accept a bare station array (the format stored in UserDefaults).
+        if let list = try? decoder.decode([RadioStation].self, from: data) {
+            return merge(list)
+        }
+        throw StationBackupError.unreadable
+    }
+
+    /// Appends stations whose stream URL isn't in the list yet.
+    private func merge(_ incoming: [RadioStation]) -> StationImportResult {
+        var knownURLs = Set(stations.map { Self.dedupeKey($0.streamURL) })
+        var knownIDs = Set(stations.map(\.id))
+        var added = 0, skipped = 0
+
+        for candidate in incoming {
+            guard var station = normalized(station: candidate),
+                  knownURLs.insert(Self.dedupeKey(station.streamURL)).inserted
+            else {
+                skipped += 1
+                continue
+            }
+            if !knownIDs.insert(station.id).inserted {
+                station.id = UUID()
+                knownIDs.insert(station.id)
+            }
+            stations.append(station)
+            added += 1
+        }
+
+        if added > 0 { save() }
+        return StationImportResult(added: added, skipped: skipped)
+    }
+
+    private static func dedupeKey(_ streamURL: String) -> String {
+        var key = streamURL.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        while key.hasSuffix("/") { key.removeLast() }
+        return key
     }
 
     func add(_ station: RadioStation) {
@@ -91,7 +168,7 @@ class StationStore: ObservableObject {
         }
         // import prompt disabled for now — re-enable when needed
         // if stations.isEmpty {
-        //     needsDefaultsPrompt = true
+        //     showPresetImport = true
         // }
     }
 
@@ -128,5 +205,35 @@ class StationStore: ObservableObject {
             isDefault: station.isDefault,
             padImage: station.padImage
         )
+    }
+}
+
+// MARK: - Backup file format
+
+private struct StationBackup: Codable {
+    var format = "rrradio-stations"
+    var version = 1
+    var stations: [RadioStation]
+}
+
+/// JSON document wrapper for `fileExporter`.
+struct StationBackupDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.json] }
+
+    let data: Data
+
+    init(data: Data) {
+        self.data = data
+    }
+
+    init(configuration: ReadConfiguration) throws {
+        guard let data = configuration.file.regularFileContents else {
+            throw StationBackupError.unreadable
+        }
+        self.data = data
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
     }
 }

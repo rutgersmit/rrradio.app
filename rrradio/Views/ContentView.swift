@@ -29,7 +29,7 @@ struct ContentView: View {
             .onChange(of: player.currentArtworkData) { newData in
                 modalArtworkData = newData
             }
-            .sheet(isPresented: $store.needsDefaultsPrompt) {
+            .sheet(isPresented: $store.showPresetImport) {
                 DefaultImportView(store: store)
             }
             #if os(iOS)
