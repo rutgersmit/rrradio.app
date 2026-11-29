@@ -67,12 +67,12 @@ xcodebuild \
   -project rrradio.xcodeproj \
   -scheme rrradio \
   -configuration Release \
+  CODE_SIGN_STYLE=Manual \
   CODE_SIGN_IDENTITY="-" \
-  CODE_SIGNING_REQUIRED=NO \
-  CODE_SIGNING_ALLOWED=NO
+  DEVELOPMENT_TEAM=""
 ```
 
-No signing required for local builds.
+No developer account required: the build is ad-hoc signed. Don't disable signing (`CODE_SIGNING_ALLOWED=NO`): without its entitlements the app isn't sandboxed, reads its settings from a different location and starts with an empty station list.
 
 ### Releasing
 
