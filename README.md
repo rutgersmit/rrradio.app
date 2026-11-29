@@ -84,6 +84,8 @@ git tag 1.1
 git push origin 1.1
 ```
 
+Creating the release on GitHub (*Draft a new release* with a new tag) works too: the workflow then attaches the zip to that release and leaves its notes as they are.
+
 The tag becomes the app version (`MARKETING_VERSION`); the build number is the workflow run number. The app is unsigned and not notarized.
 
 ### Project Structure
