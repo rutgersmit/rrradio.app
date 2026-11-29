@@ -59,7 +59,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > notes.md <<'NOTES'
-          _⚠️ First launch: macOS may block the app because it's not notarized. Right-click rrradio.app → Open → Open to bypass this. Or go to System Settings → Privacy & Security → Open Anyway._
+          _⚠️ First launch: the app isn't notarized, so macOS blocks it the first time. Open System Settings → Privacy & Security, scroll down and click **Open Anyway** next to the message about rrradio. On macOS 14 and earlier, right-click rrradio.app → Open → Open also works._
+
+          **Install with Homebrew:** `brew install --cask rutgersmit/tap/rrradio` (update with `brew upgrade --cask rrradio`)
 
           **Requirements:** macOS 13 Ventura or later
           NOTES
