@@ -11,12 +11,14 @@ struct StationImportResult {
 }
 
 enum StationBackupError: LocalizedError {
-    case unreadable, tooLarge
+    case unreadable, tooLarge, tooLargeToExport
 
     var errorDescription: String? {
         switch self {
         case .unreadable: return "This file isn't an rrradio station backup."
         case .tooLarge: return "This file is too large to be an rrradio station backup."
+        case .tooLargeToExport:
+            return "Your stations are too large to export (over 100 MB), mostly because of custom images. Replace some large images and try again."
         }
     }
 }
@@ -83,7 +85,10 @@ class StationStore: ObservableObject {
     func exportBackup() throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        return try encoder.encode(StationBackup(stations: stations.compactMap(normalized(station:))))
+        let data = try encoder.encode(StationBackup(stations: stations.compactMap(normalized(station:))))
+        // Never write a backup that importBackup would refuse.
+        guard data.count <= Self.maxBackupBytes else { throw StationBackupError.tooLargeToExport }
+        return data
     }
 
     /// Adds the stations from a backup file, skipping ones already in the list.
@@ -125,10 +130,17 @@ class StationStore: ObservableObject {
         return StationImportResult(added: added, skipped: skipped)
     }
 
+    /// Only the scheme and host are case-insensitive; path and query keep their
+    /// case, so streams that differ only there stay distinct.
     private static func dedupeKey(_ streamURL: String) -> String {
-        var key = streamURL.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        while key.hasSuffix("/") { key.removeLast() }
-        return key
+        let trimmed = streamURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard var components = URLComponents(string: trimmed) else { return trimmed }
+        components.scheme = components.scheme?.lowercased()
+        components.host = components.host?.lowercased()
+        var path = components.path
+        while path.hasSuffix("/") { path.removeLast() }
+        components.path = path
+        return components.string ?? trimmed
     }
 
     func add(_ station: RadioStation) {
