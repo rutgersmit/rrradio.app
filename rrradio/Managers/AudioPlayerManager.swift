@@ -16,13 +16,16 @@ class AudioPlayerManager: NSObject, ObservableObject, AVPlayerItemMetadataOutput
     @Published var currentTrack: String? = nil
     @Published var currentArtworkData: Data? = nil
     @Published var volume: Float = 1.0 {
-        didSet { player?.volume = volume }
+        didSet { player.volume = volume }
     }
     @Published var isMuted: Bool = false {
-        didSet { player?.isMuted = isMuted }
+        didSet { player.isMuted = isMuted }
     }
 
-    private var player: AVPlayer?
+    /// One long-lived player whose item is swapped per station. Keeping the
+    /// same instance preserves the chosen output route (AirPlay / Sonos) across
+    /// station changes and reconnects; on macOS the AirPlay picker is bound to it.
+    let player = AVPlayer()
     private var playerItem: AVPlayerItem?
     private var itemObserver: NSKeyValueObservation?
     private var userExplicitlyStopped = false
@@ -85,9 +88,9 @@ class AudioPlayerManager: NSObject, ObservableObject, AVPlayerItemMetadataOutput
 
         let item = AVPlayerItem(url: url)
         playerItem = item
-        player = AVPlayer(playerItem: item)
-        player?.volume = volume
-        player?.isMuted = isMuted
+        player.replaceCurrentItem(with: item)
+        player.volume = volume
+        player.isMuted = isMuted
 
         userExplicitlyStopped = false
 
@@ -107,7 +110,7 @@ class AudioPlayerManager: NSObject, ObservableObject, AVPlayerItemMetadataOutput
                 case .readyToPlay:
                     self?.isLoading = false
                     self?.isPlaying = true
-                    self?.player?.play()
+                    self?.player.play()
                 case .failed:
                     self?.isLoading = false
                     self?.isPlaying = false
@@ -118,7 +121,7 @@ class AudioPlayerManager: NSObject, ObservableObject, AVPlayerItemMetadataOutput
             }
         }
 
-        player?.play()
+        player.play()
 
         UserDefaults.standard.set(station.id.uuidString, forKey: lastStationKey)
         NowPlayingManager.shared.update(station: station, isPlaying: true)
@@ -134,7 +137,7 @@ class AudioPlayerManager: NSObject, ObservableObject, AVPlayerItemMetadataOutput
         artworkFetchTask?.cancel(); artworkFetchTask = nil
         stallObserver = nil
         metadataOutput = nil
-        player?.pause(); player = nil
+        player.pause(); player.replaceCurrentItem(with: nil)
         playerItem = nil; itemObserver = nil
         isPlaying = false; isLoading = false; isReconnecting = false
         currentSongTitle = nil
@@ -333,7 +336,9 @@ class AudioPlayerManager: NSObject, ObservableObject, AVPlayerItemMetadataOutput
         #if os(iOS)
         do {
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .default)
+            // Long-form audio: lets the system route this stream to AirPlay 2
+            // receivers (Sonos, HomePod, Apple TV) like Music/Podcasts do.
+            try session.setCategory(.playback, mode: .default, policy: .longFormAudio)
             try session.setActive(true)
         } catch {
             // Non-fatal: AVPlayer will still attempt playback

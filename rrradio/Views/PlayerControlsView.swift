@@ -1,4 +1,5 @@
 import SwiftUI
+import AVKit
 
 struct PlayerControlsView: View {
     @ObservedObject var player: AudioPlayerManager
@@ -91,6 +92,9 @@ struct PlayerControlsView: View {
                 .focusable(false)
                 .disabled(player.currentStation == nil)
                 .accessibilityLabel(player.isLoading ? "Connecting" : player.isReconnecting ? "Reconnecting" : player.isPlaying ? "Stop" : "Play")
+
+                // AirPlay output picker (Sonos AirPlay 2, HomePod, Apple TV, …)
+                AirPlayButton(player: player.player)
 
                 // Volume (macOS only — iOS users use hardware volume buttons)
                 #if os(macOS)
@@ -356,3 +360,54 @@ private struct LinkPillStyle: ViewModifier {
             .background(Capsule().fill(Color.rrCard.opacity(0.7)))
     }
 }
+
+// MARK: - AirPlay
+
+/// System AirPlay route picker, tinted with the app colors.
+struct AirPlayButton: View {
+    let player: AVPlayer
+
+    var body: some View {
+        RoutePickerRepresentable(player: player)
+            .frame(width: 28, height: 28)
+            .accessibilityLabel("AirPlay")
+            #if os(macOS)
+            .help("AirPlay")
+            #endif
+    }
+}
+
+#if os(iOS)
+private struct RoutePickerRepresentable: UIViewRepresentable {
+    let player: AVPlayer
+
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let view = AVRoutePickerView()
+        view.prioritizesVideoDevices = false
+        view.backgroundColor = .clear
+        view.tintColor = UIColor(Color.rrSecondaryText)
+        view.activeTintColor = UIColor(Color.rrAccent)
+        return view
+    }
+
+    func updateUIView(_ view: AVRoutePickerView, context: Context) {}
+}
+#elseif os(macOS)
+private struct RoutePickerRepresentable: NSViewRepresentable {
+    let player: AVPlayer
+
+    func makeNSView(context: Context) -> AVRoutePickerView {
+        let view = AVRoutePickerView()
+        view.isRoutePickerButtonBordered = false
+        view.setRoutePickerButtonColor(NSColor(Color.rrSecondaryText), for: .normal)
+        view.setRoutePickerButtonColor(NSColor(Color.rrAccent), for: .active)
+        // On macOS route selection is per player, not system-wide.
+        view.player = player
+        return view
+    }
+
+    func updateNSView(_ view: AVRoutePickerView, context: Context) {
+        if view.player !== player { view.player = player }
+    }
+}
+#endif
