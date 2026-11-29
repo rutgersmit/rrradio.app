@@ -30,7 +30,13 @@ To add a station, you need its direct stream URL. Good places to find one:
 
 ## Installation
 
-Download the latest `.app` from [Releases](../../releases) and drag it to your Applications folder.
+With [Homebrew](https://brew.sh):
+
+```bash
+brew install --cask rutgersmit/tap/rrradio
+```
+
+Update with `brew upgrade --cask rrradio`. Or download the latest `.app` from [Releases](../../releases) and drag it to your Applications folder.
 
 **First launch:** macOS may block the app because it's not from the App Store. To open it anyway:
 
@@ -85,6 +91,8 @@ git push origin 1.1
 ```
 
 Creating the release on GitHub (*Draft a new release* with a new tag) works too: the workflow then attaches the zip to that release and leaves its notes as they are.
+
+Each release also updates the Homebrew cask (`Casks/rrradio.rb`) in [rutgersmit/homebrew-tap](https://github.com/rutgersmit/homebrew-tap). This needs a repository secret `HOMEBREW_TAP_TOKEN`: a fine-grained personal access token with *Contents: read and write* on that tap repository only. Without it the step is skipped with a warning.
 
 The tag becomes the app version (`MARKETING_VERSION`); the build number is the workflow run number. The app is unsigned and not notarized.
 
