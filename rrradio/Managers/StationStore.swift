@@ -137,9 +137,11 @@ class StationStore: ObservableObject {
         guard var components = URLComponents(string: trimmed) else { return trimmed }
         components.scheme = components.scheme?.lowercased()
         components.host = components.host?.lowercased()
-        var path = components.path
+        // Use the encoded path: `path` decodes %2F to "/", which would make
+        // "/live%2F" and "/live" look the same.
+        var path = components.percentEncodedPath
         while path.hasSuffix("/") { path.removeLast() }
-        components.path = path
+        components.percentEncodedPath = path
         return components.string ?? trimmed
     }
 
