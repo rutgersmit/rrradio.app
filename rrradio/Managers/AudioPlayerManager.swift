@@ -25,7 +25,9 @@ class AudioPlayerManager: NSObject, ObservableObject, AVPlayerItemMetadataOutput
     /// One long-lived player whose item is swapped per station. Keeping the
     /// same instance preserves the chosen output route (AirPlay / Sonos) across
     /// station changes and reconnects; on macOS the AirPlay picker is bound to it.
-    let player = AVPlayer()
+    /// Replaced only when it has failed: a `.failed` AVPlayer can't play again,
+    /// not even with a new item. Published so the picker rebinds to the new one.
+    @Published private(set) var player = AVPlayer()
     private var playerItem: AVPlayerItem?
     private var itemObserver: NSKeyValueObservation?
     private var userExplicitlyStopped = false
@@ -85,6 +87,10 @@ class AudioPlayerManager: NSObject, ObservableObject, AVPlayerItemMetadataOutput
 
         beginAppNapProtectionIfNeeded()
         activateAudioSessionIfNeeded()
+
+        if player.status == .failed {
+            player = AVPlayer()
+        }
 
         let item = AVPlayerItem(url: url)
         playerItem = item
