@@ -92,7 +92,7 @@ git push origin 1.1
 
 Creating the release on GitHub (*Draft a new release* with a new tag) works too: the workflow then attaches the zip to that release and leaves its notes as they are.
 
-Each release also updates the Homebrew cask (`Casks/rrradio.rb`) in [rutgersmit/homebrew-tap](https://github.com/rutgersmit/homebrew-tap). This needs a repository secret `HOMEBREW_TAP_TOKEN`: a fine-grained personal access token with *Contents: read and write* on that tap repository only. Without it the step is skipped with a warning.
+Each release also updates the Homebrew cask (`Casks/rrradio.rb`) in [rutgersmit/homebrew-tap](https://github.com/rutgersmit/homebrew-tap). This needs the secret `HOMEBREW_TAP_TOKEN` in the `homebrew-tap` environment (Settings → Environments): a fine-grained personal access token with *Contents: read and write* on that tap repository only. Limit the environment's deployment branches and tags to the version tags, so only release refs can use the token. Without the secret the cask update is skipped with a warning.
 
 The tag becomes the app version (`MARKETING_VERSION`); the build number is the workflow run number. The app is unsigned and not notarized.
 

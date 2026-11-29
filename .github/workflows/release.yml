@@ -74,11 +74,25 @@ jobs:
               --generate-notes
           fi
 
-      # Writes Casks/rrradio.rb in the tap repo for this version. Needs the
-      # HOMEBREW_TAP_TOKEN secret: a fine-grained token with "Contents: read and
-      # write" on rutgersmit/homebrew-tap only. Skipped (with a warning) without it.
+  # Separate job so the tap token is only available here, never to the build.
+  # HOMEBREW_TAP_TOKEN is a secret of the "homebrew-tap" environment: a
+  # fine-grained token with "Contents: read and write" on
+  # rutgersmit/homebrew-tap only. Limit that environment to version tags
+  # (Settings → Environments → Deployment branches and tags), so a workflow
+  # from an unmerged branch can't read the token. Skipped with a warning
+  # when the secret is missing.
+  homebrew:
+    needs: release
+    runs-on: ubuntu-latest
+    environment: homebrew-tap
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ github.ref_name }}
+    steps:
       - name: Update Homebrew cask
         env:
+          GH_TOKEN: ${{ github.token }}
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           TAP_REPO: rutgersmit/homebrew-tap
         run: |
@@ -86,7 +100,8 @@ jobs:
             echo "::warning::HOMEBREW_TAP_TOKEN is not set; skipping the Homebrew cask update"
             exit 0
           fi
-          SHA256=$(shasum -a 256 "rrradio-$VERSION.zip" | awk '{print $1}')
+          gh release download "$VERSION" --repo "$GITHUB_REPOSITORY" --pattern "rrradio-$VERSION.zip"
+          SHA256=$(sha256sum "rrradio-$VERSION.zip" | awk '{print $1}')
           git clone "https://x-access-token:${TAP_TOKEN}@github.com/${TAP_REPO}.git" tap
           mkdir -p tap/Casks
           cat > tap/Casks/rrradio.rb <<CASK
