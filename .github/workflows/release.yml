@@ -59,7 +59,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > notes.md <<'NOTES'
-          _⚠️ First launch: macOS may block the app because it's not notarized. Right-click rrradio.app → Open → Open to bypass this. Or go to System Settings → Privacy & Security → Open Anyway._
+          _⚠️ First launch: the app isn't notarized, so macOS blocks it the first time. Open System Settings → Privacy & Security, scroll down and click **Open Anyway** next to the message about rrradio. On macOS 14 and earlier, right-click rrradio.app → Open → Open also works._
+
+          **Install with Homebrew:** `brew install --cask rutgersmit/tap/rrradio` (update with `brew upgrade --cask rrradio`)
 
           **Requirements:** macOS 13 Ventura or later
           NOTES
@@ -73,3 +75,62 @@ jobs:
               --notes-file notes.md \
               --generate-notes
           fi
+
+  # Separate job so the tap token is only available here, never to the build.
+  # HOMEBREW_TAP_TOKEN is a secret of the "homebrew-tap" environment: a
+  # fine-grained token with "Contents: read and write" on
+  # rutgersmit/homebrew-tap only. Limit that environment to version tags
+  # (Settings → Environments → Deployment branches and tags), so a workflow
+  # from an unmerged branch can't read the token. Skipped with a warning
+  # when the secret is missing.
+  homebrew:
+    needs: release
+    runs-on: ubuntu-latest
+    environment: homebrew-tap
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ github.ref_name }}
+    steps:
+      - name: Update Homebrew cask
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAP_REPO: rutgersmit/homebrew-tap
+        run: |
+          if [ -z "$TAP_TOKEN" ]; then
+            echo "::warning::HOMEBREW_TAP_TOKEN is not set; skipping the Homebrew cask update"
+            exit 0
+          fi
+          gh release download "$VERSION" --repo "$GITHUB_REPOSITORY" --pattern "rrradio-$VERSION.zip"
+          SHA256=$(sha256sum "rrradio-$VERSION.zip" | awk '{print $1}')
+          git clone "https://x-access-token:${TAP_TOKEN}@github.com/${TAP_REPO}.git" tap
+          mkdir -p tap/Casks
+          cat > tap/Casks/rrradio.rb <<CASK
+          cask "rrradio" do
+            version "$VERSION"
+            sha256 "$SHA256"
+
+            url "https://github.com/rutgersmit/rrradio.app/releases/download/#{version}/rrradio-#{version}.zip"
+            name "rrradio"
+            desc "Native internet radio player"
+            homepage "https://rrradio.nl"
+
+            depends_on macos: ">= :ventura"
+
+            app "rrradio.app"
+
+            # Only on \`brew uninstall --zap\`: removes the saved stations too.
+            zap trash: "~/Library/Containers/nl.rrradio.app"
+          end
+          CASK
+          cd tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/rrradio.rb
+          if git diff --cached --quiet; then
+            echo "Cask is already up to date"
+            exit 0
+          fi
+          git commit -m "rrradio $VERSION"
+          git push origin HEAD:main

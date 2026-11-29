@@ -11,15 +11,23 @@ Port of [rrradio.nl](https://rrradio.nl) for the desktop.
 - Stream any internet radio station — MP3, AAC, ICY streams
 - Album art fetched automatically for the current song
 - Media keys, Control Center, and Touch Bar all work
+- AirPlay — send the stream to Sonos (AirPlay 2), HomePod, Apple TV or other AirPlay speakers
 - Menu Bar Extra — play/pause and station info without opening the window
 - Add, edit, and delete your own stations
+- Import preset stations per country, and back up or restore your stations as a file
 - Recovers automatically after a network blip
 - Keeps playing when the window is closed
 - Light and dark mode
 
-## Default Stations
+## Preset Stations
 
-On first launch, rrradio offers a curated list of stations to import. You can pick the countries and stations you want — nothing is added without your choice. Afterwards you can add, edit, or remove any station at any time.
+rrradio comes with curated station presets per country (Netherlands, England, Germany, Belgium, France). Add them via the **⋯** menu in the toolbar → **Import Presets…** and pick the countries you want. Importing only adds stations: ones already in your list (same stream URL) are skipped, and your own stations are never replaced. Afterwards you can add, edit, or remove any station at any time.
+
+## Backing Up Your Stations
+
+Use **⋯ → Export Stations…** to save all stations, including custom images, as a JSON file, and **⋯ → Import from File…** to add them back — for example on another Mac or after reinstalling. Stations that are already in the list are skipped.
+
+Your stations are stored in the app's sandbox container (`~/Library/Containers/nl.rrradio.app`). Updating or reinstalling the app keeps them; `brew uninstall --zap rrradio` deletes them.
 
 ## Finding Stream URLs
 
@@ -30,14 +38,17 @@ To add a station, you need its direct stream URL. Good places to find one:
 
 ## Installation
 
-Download the latest `.app` from [Releases](../../releases) and drag it to your Applications folder.
+With [Homebrew](https://brew.sh):
 
-**First launch:** macOS may block the app because it's not from the App Store. To open it anyway:
+```bash
+brew install --cask rutgersmit/tap/rrradio
+```
 
-1. Right-click `rrradio.app` → **Open**
-2. Click **Open** in the dialog that appears
+This adds the [rutgersmit/tap](https://github.com/rutgersmit/homebrew-tap) tap automatically. Update with `brew upgrade --cask rrradio`.
 
-Or go to **System Settings → Privacy & Security** and click **Open Anyway**.
+Or download the latest `rrradio-<version>.zip` from [Releases](../../releases), unzip it and drag `rrradio.app` to your Applications folder.
+
+**First launch:** the app isn't notarized, so macOS blocks it the first time. Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to the message about rrradio. On macOS 14 and earlier, right-click `rrradio.app` → **Open** → **Open** also works. This is needed once per installed version.
 
 ---
 
@@ -46,6 +57,7 @@ Or go to **System Settings → Privacy & Security** and click **Open Anyway**.
 ### Requirements
 
 - macOS 13 Ventura or later
+- iOS 17 or later for the iOS version (build from source with Xcode; not distributed)
 - Xcode 15+ (to build from source)
 
 ### How It Works
@@ -55,6 +67,10 @@ Built with SwiftUI and AVFoundation. Song metadata arrives as ICY timed metadata
 The modal stays open across song changes — the artwork fades out, updates, and fades back in. If no artwork is available, the station's own image is shown as a placeholder.
 
 Now Playing info is handled via `MPNowPlayingInfoCenter` and `MPRemoteCommandCenter`, which powers Control Center, Touch Bar, and media key support.
+
+AirPlay uses the system route picker (`AVRoutePickerView`) in the player bar. One long-lived `AVPlayer` is reused across stations, so the chosen speaker stays selected when switching stations or after a reconnect.
+
+Preset stations come from `assets/default-stations/stations.json` in this repository, loaded from GitHub at runtime, so presets can be updated without a new app release.
 
 ### Build & Run
 
@@ -80,13 +96,17 @@ Push a version tag to `main` and GitHub Actions builds the macOS app and publish
 
 ```bash
 git checkout main && git pull
-git tag 1.1
-git push origin 1.1
+git tag 1.3
+git push origin 1.3
 ```
+
+Tags must look like `major.minor` or `major.minor.patch`.
 
 Creating the release on GitHub (*Draft a new release* with a new tag) works too: the workflow then attaches the zip to that release and leaves its notes as they are.
 
-The tag becomes the app version (`MARKETING_VERSION`); the build number is the workflow run number. The app is unsigned and not notarized.
+Each release also updates the Homebrew cask (`Casks/rrradio.rb`) in [rutgersmit/homebrew-tap](https://github.com/rutgersmit/homebrew-tap). This needs the secret `HOMEBREW_TAP_TOKEN` in the `homebrew-tap` environment (Settings → Environments): a fine-grained personal access token with *Contents: read and write* on that tap repository only. Limit the environment's deployment branches and tags to the version tag pattern `*.*`, so branch runs can't use the token; a tag ruleset that limits who may create `*.*` tags (or required reviewers on the environment) also guards against tags pushed on unmerged commits. Without the secret the cask update is skipped with a warning.
+
+The tag becomes the app version (`MARKETING_VERSION`); the build number is the workflow run number. The app is ad-hoc signed (sandboxed) but not notarized.
 
 ### Project Structure
 
@@ -94,17 +114,20 @@ The tag becomes the app version (`MARKETING_VERSION`); the build number is the w
 rrradio/
 ├── rrradioApp.swift              # App entry, MenuBarExtra, AppDelegate
 ├── AppColors.swift               # All colours for light/dark mode
+├── RemoteConfig.swift            # Preset catalog URLs + URL safety checks
 ├── Models/
-│   └── RadioStation.swift        # Data model + built-in default stations
+│   └── RadioStation.swift        # Station data model
 ├── Managers/
 │   ├── AudioPlayerManager.swift  # AVPlayer singleton, ICY metadata, artwork fetch
 │   ├── NowPlayingManager.swift   # MPNowPlayingInfoCenter + remote command centre
-│   └── StationStore.swift        # UserDefaults persistence
+│   ├── CatalogFetcher.swift      # Loads the preset catalog from GitHub
+│   └── StationStore.swift        # UserDefaults persistence, preset import, backup export/import
 └── Views/
     ├── ContentView.swift          # Root layout, artwork modal
-    ├── StationListView.swift      # Responsive station grid
+    ├── StationListView.swift      # Responsive station grid, ⋯ import/export menu
     ├── StationCardView.swift      # Individual station card
-    ├── PlayerControlsView.swift   # Bottom player bar + artwork modal view
+    ├── PlayerControlsView.swift   # Bottom player bar (incl. AirPlay button) + artwork modal view
+    ├── DefaultImportView.swift    # "Import Presets" sheet
     ├── StationImageView.swift     # Async image with local fallback
     ├── AddEditStationView.swift   # Add/edit sheet with image crop
     └── ImageCropView.swift        # Square crop picker
