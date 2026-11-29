@@ -1,6 +1,11 @@
 #!/bin/bash
 set -e
 
+# Ad-hoc signed *with* the entitlements, so the app runs sandboxed like the
+# Xcode build and reads the same saved stations
+# (~/Library/Containers/nl.rrradio.app). An unsigned build isn't sandboxed and
+# would start with an empty station list.
+
 PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
 BUILD_DIR="$PROJECT_DIR/build"
 
@@ -11,9 +16,9 @@ xcodebuild \
   -scheme rrradio \
   -configuration Release \
   -derivedDataPath "$BUILD_DIR/DerivedData" \
+  CODE_SIGN_STYLE=Manual \
   CODE_SIGN_IDENTITY="-" \
-  CODE_SIGNING_REQUIRED=NO \
-  CODE_SIGNING_ALLOWED=NO \
+  DEVELOPMENT_TEAM="" \
   CONFIGURATION_BUILD_DIR="$BUILD_DIR/Release"
 
 APP="$BUILD_DIR/Release/rrradio.app"

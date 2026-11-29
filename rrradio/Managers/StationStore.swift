@@ -7,6 +7,9 @@ class StationStore: ObservableObject {
     @Published var needsDefaultsPrompt = false
 
     private let saveKey = "savedStations"
+    /// Copy of saved data that could not be decoded, kept so a later save
+    /// can never silently destroy the user's stations.
+    private let unreadableBackupKey = "savedStations.unreadableBackup"
     private let hasLaunchedKey = "hasLaunchedBefore"
 
     init() {
@@ -78,9 +81,13 @@ class StationStore: ObservableObject {
 
     private func load() {
         let defaults = UserDefaults.standard
-        if let data = defaults.data(forKey: saveKey),
-           let decoded = try? JSONDecoder().decode([RadioStation].self, from: data) {
-            stations = decoded.compactMap(normalized(station:))
+        if let data = defaults.data(forKey: saveKey) {
+            if let decoded = try? JSONDecoder().decode([RadioStation].self, from: data) {
+                stations = decoded.compactMap(normalized(station:))
+            } else if defaults.data(forKey: unreadableBackupKey) == nil {
+                // The next save would overwrite this data; keep a copy.
+                defaults.set(data, forKey: unreadableBackupKey)
+            }
         }
         // import prompt disabled for now — re-enable when needed
         // if stations.isEmpty {
