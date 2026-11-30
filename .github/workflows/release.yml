@@ -16,50 +16,135 @@ permissions:
 jobs:
   release:
     runs-on: macos-15
+    # Holds the signing and notarization secrets. Limit this environment to
+    # version tags (Settings → Environments → Deployment branches and tags).
+    environment: release-signing
     env:
       VERSION: ${{ github.ref_name }}
       BUILD_NUMBER: ${{ github.run_number }}
+      # Apple Developer team (also in the Xcode project).
+      TEAM_ID: 733426JK8V
+      APP: build/Release/rrradio.app
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build macOS app
+      - name: Check version tag
         run: |
           if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
             echo "Unsupported version tag: $VERSION; expected major.minor or major.minor.patch" >&2
             exit 1
           fi
+
+      # Imports the Developer ID Application certificate into a temporary
+      # keychain that only this job uses.
+      - name: Import signing certificate
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          if [ -z "$MACOS_CERT_P12" ] || [ -z "$MACOS_CERT_PASSWORD" ]; then
+            echo "::error::MACOS_CERT_P12 / MACOS_CERT_PASSWORD missing in the release-signing environment" >&2
+            exit 1
+          fi
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD=$(openssl rand -base64 24)
+          echo "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" \
+            -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: \
+            -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN" \
+            $(security list-keychains -d user | tr -d '"')
+          security find-identity -v -p codesigning "$KEYCHAIN" | grep -q "Developer ID Application" \
+            || { echo "::error::No Developer ID Application identity in MACOS_CERT_P12" >&2; exit 1; }
+          echo "KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
+
+      - name: Build macOS app
+        run: |
           xcodebuild \
             -project rrradio.xcodeproj \
             -target rrradio \
             -configuration Release \
             SYMROOT="$PWD/build" \
             CODE_SIGN_STYLE=Manual \
-            CODE_SIGN_IDENTITY="-" \
-            DEVELOPMENT_TEAM="" \
+            CODE_SIGN_IDENTITY="Developer ID Application" \
+            DEVELOPMENT_TEAM="$TEAM_ID" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            ENABLE_HARDENED_RUNTIME=YES \
+            OTHER_CODE_SIGN_FLAGS="--timestamp --keychain $KEYCHAIN" \
             CONFIGURATION_BUILD_DIR="$PWD/build/Release" \
             MARKETING_VERSION="$VERSION" \
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER"
-          test -d build/Release/rrradio.app
+          test -d "$APP"
 
       # The app must be signed with its entitlements so it runs sandboxed, like
       # the Xcode build. Without the sandbox macOS gives it a different
       # UserDefaults location and all saved stations appear to be gone.
-      - name: Verify sandbox entitlement
+      - name: Verify signature
         run: |
-          codesign -d --entitlements - build/Release/rrradio.app 2>&1 \
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          codesign -d --entitlements - "$APP" 2>&1 \
             | grep -q "com.apple.security.app-sandbox" \
-            || { echo "rrradio.app is not sandboxed" >&2; exit 1; }
+            || { echo "::error::rrradio.app is not sandboxed" >&2; exit 1; }
+          INFO=$(codesign -dvv "$APP" 2>&1)
+          echo "$INFO" | grep -q "Authority=Developer ID Application" \
+            || { echo "::error::rrradio.app is not signed with Developer ID" >&2; exit 1; }
+          echo "$INFO" | grep -q "TeamIdentifier=$TEAM_ID" \
+            || { echo "::error::Unexpected team identifier" >&2; exit 1; }
+          echo "$INFO" | grep -Eq "flags=.*runtime" \
+            || { echo "::error::Hardened runtime is not enabled" >&2; exit 1; }
+
+      # Apple checks the app for malware; then the ticket is stapled to the app
+      # so Gatekeeper accepts it, even offline.
+      - name: Notarize
+        env:
+          NOTARY_API_KEY: ${{ secrets.NOTARY_API_KEY }}
+          NOTARY_API_KEY_ID: ${{ secrets.NOTARY_API_KEY_ID }}
+          NOTARY_API_ISSUER_ID: ${{ secrets.NOTARY_API_ISSUER_ID }}
+        run: |
+          if [ -z "$NOTARY_API_KEY" ] || [ -z "$NOTARY_API_KEY_ID" ] || [ -z "$NOTARY_API_ISSUER_ID" ]; then
+            echo "::error::NOTARY_API_KEY / NOTARY_API_KEY_ID / NOTARY_API_ISSUER_ID missing in the release-signing environment" >&2
+            exit 1
+          fi
+          KEY="$RUNNER_TEMP/AuthKey.p8"
+          echo "$NOTARY_API_KEY" | base64 --decode > "$KEY"
+          ditto -c -k --keepParent "$APP" "$RUNNER_TEMP/notarize.zip"
+          set +e
+          xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" \
+            --key "$KEY" --key-id "$NOTARY_API_KEY_ID" --issuer "$NOTARY_API_ISSUER_ID" \
+            --wait --timeout 30m --output-format json > "$RUNNER_TEMP/notary.json"
+          set -e
+          cat "$RUNNER_TEMP/notary.json"
+          STATUS=$(jq -r '.status // empty' "$RUNNER_TEMP/notary.json")
+          if [ "$STATUS" != "Accepted" ]; then
+            ID=$(jq -r '.id // empty' "$RUNNER_TEMP/notary.json")
+            if [ -n "$ID" ]; then
+              xcrun notarytool log "$ID" \
+                --key "$KEY" --key-id "$NOTARY_API_KEY_ID" --issuer "$NOTARY_API_ISSUER_ID" || true
+            fi
+            rm -f "$KEY"
+            echo "::error::Notarization failed (status: ${STATUS:-unknown})" >&2
+            exit 1
+          fi
+          rm -f "$KEY"
+          xcrun stapler staple "$APP"
+          xcrun stapler validate "$APP"
+          spctl --assess --type execute --verbose=4 "$APP"
 
       - name: Package
         run: |
-          ditto -c -k --keepParent build/Release/rrradio.app "rrradio-$VERSION.zip"
+          ditto -c -k --keepParent "$APP" "rrradio-$VERSION.zip"
 
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > notes.md <<'NOTES'
-          _⚠️ First launch: the app isn't notarized, so macOS blocks it the first time. Open System Settings → Privacy & Security, scroll down and click **Open Anyway** next to the message about rrradio. On macOS 14 and earlier, right-click rrradio.app → Open → Open also works._
+          Signed with Developer ID and notarized by Apple, so it opens without a Gatekeeper warning.
 
           **Install with Homebrew:** `brew install --cask rutgersmit/tap/rrradio` (update with `brew upgrade --cask rrradio`)
 
@@ -74,6 +159,13 @@ jobs:
               --title "$VERSION" \
               --notes-file notes.md \
               --generate-notes
+          fi
+
+      - name: Remove signing keychain
+        if: always()
+        run: |
+          if [ -n "${KEYCHAIN:-}" ]; then
+            security delete-keychain "$KEYCHAIN" || true
           fi
 
   # Separate job so the tap token is only available here, never to the build.
