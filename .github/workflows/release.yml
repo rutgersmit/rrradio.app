@@ -65,6 +65,9 @@ jobs:
 
       - name: Build macOS app
         run: |
+          # A plain `xcodebuild build` (unlike an archive) injects the debug-only
+          # get-task-allow entitlement, which notarization rejects; hence
+          # CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO.
           xcodebuild \
             -project rrradio.xcodeproj \
             -target rrradio \
@@ -75,6 +78,7 @@ jobs:
             DEVELOPMENT_TEAM="$TEAM_ID" \
             PROVISIONING_PROFILE_SPECIFIER="" \
             ENABLE_HARDENED_RUNTIME=YES \
+            CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO \
             OTHER_CODE_SIGN_FLAGS="--timestamp --keychain $KEYCHAIN" \
             CONFIGURATION_BUILD_DIR="$PWD/build/Release" \
             MARKETING_VERSION="$VERSION" \
@@ -87,9 +91,13 @@ jobs:
       - name: Verify signature
         run: |
           codesign --verify --deep --strict --verbose=2 "$APP"
-          codesign -d --entitlements - "$APP" 2>&1 \
-            | grep -q "com.apple.security.app-sandbox" \
+          ENTITLEMENTS=$(codesign -d --entitlements - "$APP" 2>&1)
+          echo "$ENTITLEMENTS" | grep -q "com.apple.security.app-sandbox" \
             || { echo "::error::rrradio.app is not sandboxed" >&2; exit 1; }
+          if echo "$ENTITLEMENTS" | grep -q "com.apple.security.get-task-allow"; then
+            echo "::error::rrradio.app has the get-task-allow entitlement; notarization would reject it" >&2
+            exit 1
+          fi
           INFO=$(codesign -dvv "$APP" 2>&1)
           echo "$INFO" | grep -q "Authority=Developer ID Application" \
             || { echo "::error::rrradio.app is not signed with Developer ID" >&2; exit 1; }
