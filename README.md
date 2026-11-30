@@ -48,7 +48,7 @@ This adds the [rutgersmit/tap](https://github.com/rutgersmit/homebrew-tap) tap a
 
 Or download the latest `rrradio-<version>.zip` from [Releases](../../releases), unzip it and drag `rrradio.app` to your Applications folder.
 
-**First launch:** the app isn't notarized, so macOS blocks it the first time. Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to the message about rrradio. On macOS 14 and earlier, right-click `rrradio.app` → **Open** → **Open** also works. This is needed once per installed version.
+Releases are signed with a Developer ID and notarized by Apple, so the app opens without a Gatekeeper warning. (Releases up to 1.3 weren't notarized: macOS blocks those the first time; allow them via **System Settings → Privacy & Security → Open Anyway**.)
 
 ---
 
@@ -106,7 +106,21 @@ Creating the release on GitHub (*Draft a new release* with a new tag) works too:
 
 Each release also updates the Homebrew cask (`Casks/rrradio.rb`) in [rutgersmit/homebrew-tap](https://github.com/rutgersmit/homebrew-tap). This needs the secret `HOMEBREW_TAP_TOKEN` in the `homebrew-tap` environment (Settings → Environments): a fine-grained personal access token with *Contents: read and write* on that tap repository only. Limit the environment's deployment branches and tags to the version tag pattern `*.*`, so branch runs can't use the token; a tag ruleset that limits who may create `*.*` tags (or required reviewers on the environment) also guards against tags pushed on unmerged commits. Without the secret the cask update is skipped with a warning.
 
-The tag becomes the app version (`MARKETING_VERSION`); the build number is the workflow run number. The app is ad-hoc signed (sandboxed) but not notarized.
+The tag becomes the app version (`MARKETING_VERSION`); the build number is the workflow run number.
+
+#### Signing and notarization
+
+The release job signs the app with the *Developer ID Application* certificate (hardened runtime, sandboxed), notarizes it with `notarytool` and staples the ticket. It fails if any of this is missing. The secrets live in the `release-signing` environment (Settings → Environments), limited to the `*.*` tag pattern like `homebrew-tap`:
+
+| Secret | Value |
+| --- | --- |
+| `MACOS_CERT_P12` | The Developer ID Application certificate with its private key, exported as `.p12`, base64-encoded (`base64 -i cert.p12 \| pbcopy`) |
+| `MACOS_CERT_PASSWORD` | The password chosen when exporting the `.p12` |
+| `NOTARY_API_KEY` | App Store Connect API key (`AuthKey_XXXXXXXXXX.p8`), base64-encoded |
+| `NOTARY_API_KEY_ID` | The key's ID (the `XXXXXXXXXX` in the file name) |
+| `NOTARY_API_ISSUER_ID` | The issuer ID shown above the key list in App Store Connect |
+
+Local builds (`./build.sh`) stay ad-hoc signed and need none of this.
 
 ### Project Structure
 
